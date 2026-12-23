@@ -63,7 +63,8 @@ def anio_de_la_sesion(de_la_tabla: str | None, x: dict) -> bool:
                 and de_la_tabla != sesion and de_la_tabla[4:] == sesion[4:])
 
 
-def construir(raiz: Path, legislatura: int, solo: set[str] | None = None) -> dict:
+def construir(raiz: Path, legislatura: int, solo: set[str] | None = None, nuevas: bool = False) -> dict:
+    """Con `nuevas`, solo se leen las votaciones que `raiz` todavía no tiene."""
     leg = romano(legislatura).lower()
     ri = red.obtener(gaceta.URL_INDICE)
     urls = gaceta.periodos(gaceta.decodificar(ri.contenido), legislatura)
@@ -87,14 +88,17 @@ def construir(raiz: Path, legislatura: int, solo: set[str] | None = None) -> dic
             errores.append(f"la página del periodo {url} no trae votaciones")
             completo = False
         votaciones += del_periodo
+    if nuevas:
+        solo = {x["tabla"] for x in votaciones
+                if not (raiz / f"votaciones/{leg}/diputados/gaceta-{x['tabla'].removeprefix('tabla')}.json").exists()}
     # Con el índice y todos los periodos leídos, es todo lo que la Gaceta publica hoy.
-    vigentes = None if solo or not completo else {f"gaceta-{x['tabla'].removeprefix('tabla')}" for x in votaciones}
+    vigentes = None if solo is not None or not completo else {f"gaceta-{x['tabla'].removeprefix('tabla')}" for x in votaciones}
     listadas = [(x["tabla"].removeprefix("tabla"), orden) for orden, x in enumerate(votaciones)]
     eventos_sil = [e for e in datos.todos(raiz, f"votaciones/{leg}/diputados") if e["id"].startswith("sil-")]
 
     leidas = []
     for orden, x in enumerate(votaciones):
-        if solo and x["tabla"] not in solo:
+        if solo is not None and x["tabla"] not in solo:
             continue
         clave = x["tabla"].removeprefix("tabla")
         try:
@@ -109,6 +113,10 @@ def construir(raiz: Path, legislatura: int, solo: set[str] | None = None) -> dic
         except red.Pendiente:
             pendientes += 1
             continue
+        except red.Bloqueado as e:
+            # El sitio dijo que no: no se le pide nada más en esta corrida.
+            errores.append(f"la Gaceta rechazó la petición; el resto queda para la siguiente corrida: {e}")
+            break
         except (ValueError, RuntimeError, KeyError) as e:
             errores.append(f"gaceta {clave}: {e}")
             continue

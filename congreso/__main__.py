@@ -44,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--out", type=Path, required=True)
     a.add_argument("--legislatura", type=int, required=True)
     a.add_argument("--tabla", action="append", help="p. ej. tabla3or1-3")
+    a.add_argument("--nuevas", action="store_true", help="solo las votaciones que --out todavía no tiene")
 
     a = sub.add_parser("asuntos", help="iniciativas, proposiciones y dictámenes negativos del SIL")
     a.add_argument("--out", type=Path, required=True)
@@ -106,7 +107,7 @@ def ejecutar(args):
         r = votaciones_senado.construir(args.out, args.legislatura, set(args.votacion) if args.votacion else None)
     elif args.orden == "gaceta":
         from . import votaciones_gaceta
-        r = votaciones_gaceta.construir(args.out, args.legislatura, set(args.tabla) if args.tabla else None)
+        r = votaciones_gaceta.construir(args.out, args.legislatura, set(args.tabla) if args.tabla else None, args.nuevas)
     elif args.orden == "asuntos":
         from . import asuntos
         r = asuntos.construir(args.out, args.legislatura, args.tipo)

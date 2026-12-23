@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-AGENTE = "Mozilla/5.0 (compatible; OpenCodice/1.0; +https://github.com/OpenCodice)"
+# Este fork no es OpenCodice: se identifica con su propio nombre.
+AGENTE = os.environ.get("CONGRESO_AGENTE", "Mozilla/5.0 (compatible; congress-votes-collector/1.0)")
 PAUSA = float(os.environ.get("CONGRESO_PAUSA", "3.0"))
 # Páginas que sirven los firewalls (con estado 200) cuando limitan las
 # peticiones: la del SIL y la de Incapsula (sitio del Senado). Nunca se guardan.
@@ -38,6 +39,8 @@ def bloqueado(contenido: bytes) -> bool:
 # egress-mx de constitucion-extractor, que corre allá.
 VIA_MX = {"sitl.diputados.gob.mx", "gaceta.diputados.gob.mx", "www.senado.gob.mx", "senado.gob.mx"}
 EGRESS_MX = "https://egress-mx.constitucion.app/"
+# Con CONGRESO_DIRECTO=1 la máquina ya está en México y pide cada sitio sin el Worker.
+DIRECTO = os.environ.get("CONGRESO_DIRECTO") == "1"
 
 
 class Bloqueado(RuntimeError):
@@ -104,15 +107,22 @@ def _pedir(url: str, cuerpo: bytes | None) -> bytes:
     if cuerpo is not None:
         cabeceras["Content-Type"] = "application/x-www-form-urlencoded"
     destino = url
-    if urlsplit(url).hostname in VIA_MX:
+    if urlsplit(url).hostname in VIA_MX and not DIRECTO:
         token = os.environ.get("EGRESS_MX_TOKEN")
         if not token:
             raise RuntimeError(f"{url} solo responde desde México: hace falta EGRESS_MX_TOKEN")
         destino = EGRESS_MX + "?url=" + quote(url, safe="")
         cabeceras["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(destino, data=cuerpo, headers=cabeceras)
-    with urllib.request.urlopen(req, timeout=120) as r:
-        return r.read()
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        # Directo, un rechazo del sitio no se reintenta: se respeta y se para.
+        # (Un sitio que redirige a la misma página sin fin también rechaza.)
+        if DIRECTO and (e.code in (403, 429) or 300 <= e.code < 400):
+            raise Bloqueado(f"{url} respondió {e.code}") from e
+        raise
 
 
 def obtener(url: str, datos: dict | None = None, vigencia_horas: float = 12, intentos: int = 3,
@@ -140,6 +150,8 @@ def obtener(url: str, datos: dict | None = None, vigencia_horas: float = 12, int
             contenido = _pedir(url, cuerpo)
             _ultima = time.monotonic()
             if bloqueado(contenido):
+                if DIRECTO:
+                    raise Bloqueado(url)
                 contenido = _esperar_bloqueo(url, cuerpo, bloqueos)
             break
         except ERRORES_RED as e:
